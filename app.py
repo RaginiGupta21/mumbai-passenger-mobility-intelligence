@@ -63,23 +63,31 @@ def search_ui(d):
 
 
 d = get_data()
-label = ward_label()
-w = d["wards"]; sw = w[w.is_study_ward].iloc[0]; city = d["meta"]["settings"]["city"]
+w = d["wards"]; city = d["meta"]["settings"]["city"]
 city_share = city["underserved"] / city["residents"]
 
 with st.sidebar:
     st.markdown("### Public Transport Demand and Service Gap Analysis")
-    st.caption(f"Study area: {label}, Mumbai (residential)")
+    ward_options = sorted(w.admin_ward)
+    ward = st.selectbox("Ward", ward_options, index=ward_options.index(STUDY_WARD), key="ward", format_func=ward_label,
+                        help=f"Study area of this project: {ward_label(STUDY_WARD)}. Choose another ward to compare.")
     page = st.radio("Page", ["Service gap map", "Where to fix it"], label_visibility="collapsed", key="page")
     st.markdown("---")
-    st.caption("Scheduled bus timetable (GTFS, valid 19 Aug 2026 to 15 Feb 2027) and Census 2011 population. No live data and no passenger counts are used.")
+    st.caption("Scheduled bus timetable (GTFS, valid 19 Aug 2026 to 15 Feb 2027), Census 2011 population and WorldPop population density. No live data and no passenger counts are used.")
+
+label = ward_label(ward)
+sw = w[w.admin_ward == ward].iloc[0]
+sites = d["sites"][d["sites"].admin_ward == ward].reset_index(drop=True)
+cells_w = d["all_cells"][d["all_cells"].admin_ward == ward]
+placement = d["meta"]["settings"]["population_placement"]["method"]
 
 with st.expander("How this was calculated, and its limits"):
     st.markdown(f"""
 - **Demand** = residents of each small area (prabhag), from Census 2011. Real ridership counts are not available, so residents are used as a stand-in for demand.
+- **Where residents live inside a prabhag** is estimated on a {GRID_M} m grid. Each prabhag's Census total is shared out in proportion to WorldPop's modelled population density (2020, about 1 km resolution), so parks, creeks and industrial land get few residents. \
+Spreading residents evenly instead would give **{sw.underserved_share_even:.1%}** underserved for the {label} (this page uses **{sw.underserved_share:.1%}**), so treat the numbers as estimates.
 - **Supply** = distance to the nearest bus stop and the number of scheduled bus trips per hour (08:00 to 10:00) within {NEAR_M} m.
 - **Underserved** = no stop within {NEAR_M} m (straight line), or a stop but fewer than {LOW_FREQ} scheduled trips per peak hour.
-- Residents are spread evenly inside each prabhag on a {GRID_M} m grid, so local numbers are estimates (parks or industry are not removed).
 - Walking distance is a straight line; no road network is used. Times in the feed are partly interpolated.
 - Only buses are included (no trains or Metro), so areas near stations may be better connected than shown.
 """)
@@ -100,19 +108,19 @@ if page == "Service gap map":
     measure = c[0].selectbox("Colour the map by", list(gap.MEASURES), key="measure")
     show_stops = c[1].checkbox("Show bus stops", value=False, key="show_stops")
     show_heat = c[2].checkbox("Show residents without a stop", value=False, key="show_heat")
-    centre, zoom = gap.ward_view(d)
-    other_ward = bool(info) and info["admin_ward"] != STUDY_WARD            # searched place is outside the study ward: show the whole city
+    centre, zoom = gap.ward_view(d, ward)
+    other_ward = bool(info) and info["admin_ward"] != ward            # searched place is outside the chosen ward: show the whole city
     if pin: centre, zoom = [pin["lat"], pin["lon"]], 16
-    m = gap.base_map(centre, zoom); gap.choropleth(m, d, measure, ward_only=not other_ward)
+    m = gap.base_map(centre, zoom); gap.choropleth(m, d, measure, ward, ward_only=not other_ward)
     if pin: gap.add_pin(m, pin, info)
     if show_stops or pin: gap.stops_layer(m, d)
-    u = d["cells"][d["cells"].no_stop]
+    u = cells_w[cells_w.no_stop]
     if show_heat and len(u):
         HeatMap(u[["lat", "lon", "pop"]].values.tolist(), radius=14, blur=18, min_opacity=.25, gradient={0.3: "#E3B88C", 0.6: "#C9856B", 1: "#8F4A45"}).add_to(m)
     st_folium(m, height=540, use_container_width=True, returned_objects=[], key="gapmap")
     st.caption(f"{gap.MEASURES[measure][3]} Hover over an area for details. Source: GTFS timetable and Census 2011.")
 
-    pr = d["pr"]; s = pr[pr.admin_ward == STUDY_WARD].copy().sort_values("underserved_pop")
+    pr = d["pr"]; s = pr[pr.admin_ward == ward].copy().sort_values("underserved_pop")
     long = pd.concat([s.assign(kind="No stop within 500 m", people=s.no_stop_pop), s.assign(kind="Stop nearby but low frequency", people=s.low_freq_pop)])
     long["area"] = "Prabhag " + long.prabhag.astype(int).astype(str)
     f = px.bar(long, y="area", x="people", color="kind", orientation="h", title="Underserved residents by prabhag",
@@ -124,19 +132,18 @@ if page == "Service gap map":
     tb.columns = ["Prabhag", "Residents", "Density per km2", "Underserved", "Underserved share", "No stop", "Low frequency", "Peak trips/hour", "Area type"]
     st.dataframe(tb.style.format({"Residents": "{:,.0f}", "Density per km2": "{:,.0f}", "Underserved": "{:,.0f}", "Underserved share": "{:.0%}", "No stop": "{:,.0f}", "Low frequency": "{:,.0f}", "Peak trips/hour": "{:.0f}"}),
                  hide_index=True, width="stretch")
-    st.download_button("Download this table (CSV)", tb.to_csv(index=False).encode(), f"service_gap_{STUDY_WARD.replace(' ', '')}.csv", "text/csv")
+    st.download_button("Download this table (CSV)", tb.to_csv(index=False).encode(), f"service_gap_{ward.replace(' ', '')}.csv", "text/csv")
 
 # =====================================================================================  PAGE 2
 else:
     st.title(f"Where to fix it: {label}")
     st.markdown("Which areas should come first, and where would a new stop help the most residents?")
     pin, info = search_ui(d)
-    sites = d["sites"]
     if sites.empty:
         st.success(f"Every resident of the {label} already has a bus stop within {NEAR_M} m, so no new stop areas are needed.")
-        for r in gap.recommendations(d): st.markdown("- " + r)
-        wd = w.sort_values("underserved_share")
-        f = px.bar(wd, x="underserved_share", y="admin_ward", orientation="h", color="is_study_ward", title="Underserved share of residents, by BMC ward",
+        for r in gap.recommendations(d, ward): st.markdown("- " + r)
+        wd = w.assign(selected=w.admin_ward == ward).sort_values("underserved_share")
+        f = px.bar(wd, x="underserved_share", y="admin_ward", orientation="h", color="selected", title="Underserved share of residents, by BMC ward",
                    color_discrete_map={True: "#C9856B", False: "#B9C9C4"})
         f.update_layout(height=520, margin=dict(l=8, r=8, t=40, b=8), showlegend=False, xaxis_tickformat=".0%", xaxis_title="", yaxis_title="")
         st.plotly_chart(f, width="stretch")
@@ -150,12 +157,12 @@ else:
     st.write("")
     L, R = st.columns([1.15, 1])
     with L:
-        centre, zoom = gap.ward_view(d)
+        centre, zoom = gap.ward_view(d, ward)
         if pin: centre, zoom = [pin["lat"], pin["lon"]], 16
         m = gap.base_map(centre, zoom)
-        folium.GeoJson({"type": "FeatureCollection", "features": [f for f in d["geo"]["features"] if f["properties"]["admin_ward"] == STUDY_WARD]},
+        folium.GeoJson({"type": "FeatureCollection", "features": [f for f in d["geo"]["features"] if f["properties"]["admin_ward"] == ward]},
                        style_function=lambda f: dict(fillColor="#EFE6D8", color="#FFFFFF", weight=1, fillOpacity=.7)).add_to(m)
-        u = d["cells"][d["cells"].no_stop]
+        u = cells_w[cells_w.no_stop]
         if len(u): HeatMap(u[["lat", "lon", "pop"]].values.tolist(), radius=14, blur=18, min_opacity=.2, gradient={0.3: "#E3B88C", 0.6: "#C9856B", 1: "#8F4A45"}).add_to(m)
         gap.stops_layer(m, d)
         for r in sites.itertuples():
@@ -168,14 +175,14 @@ else:
         st.caption("Numbered circles = suggested new stop areas (500 m reach). Teal = dense residential prabhag; orange = lower-density prabhag (check on the ground). Brown glow = residents with no stop nearby. Dark dots = existing stops.")
     with R:
         st.subheader("Recommendations")
-        for r in gap.recommendations(d): st.markdown("- " + r)
+        for r in gap.recommendations(d, ward): st.markdown("- " + r)
 
     c = st.columns(2)
     f = px.line(sites, x="rank", y="cumulative_covered", markers=True, title="Residents newly covered as new stop areas are added", color_discrete_sequence=["#3F7C85"])
     f.update_layout(height=320, margin=dict(l=8, r=8, t=40, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(255,255,255,.6)", xaxis_title="number of new stop areas", yaxis_title="residents covered")
     c[0].plotly_chart(f, width="stretch")
-    wd = w.sort_values("underserved_share")
-    f = px.bar(wd, x="underserved_share", y="admin_ward", orientation="h", color="is_study_ward", title="Underserved share of residents, by BMC ward",
+    wd = w.assign(selected=w.admin_ward == ward).sort_values("underserved_share")
+    f = px.bar(wd, x="underserved_share", y="admin_ward", orientation="h", color="selected", title="Underserved share of residents, by BMC ward",
                color_discrete_map={True: "#C9856B", False: "#B9C9C4"})
     f.add_vline(x=city_share, line_dash="dot", line_color="#41596E", annotation_text="Greater Mumbai")
     f.update_layout(height=520, margin=dict(l=8, r=8, t=40, b=8), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(255,255,255,.6)", showlegend=False, xaxis_tickformat=".0%", xaxis_title="", yaxis_title="")

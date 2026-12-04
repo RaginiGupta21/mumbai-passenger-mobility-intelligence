@@ -10,10 +10,22 @@
     "share_official_timepoints": 0.0746,
     "note": "Only a small share of stop times are official timepoints; the rest are interpolated, so times are approximate.",
     "residents_total": 12442373,
-    "residents_matches_census_2011_total": true
+    "residents_matches_census_2011_total": true,
+    "population_placement": {
+      "method": "worldpop",
+      "source": "WorldPop 2020 population density, 1 km, CC BY 4.0",
+      "cells_without_raster_value": 117,
+      "prabhags_using_even_spread_because_raster_is_empty": 0
+    }
   },
   "settings": {
-    "study_ward": "P - North",
+    "default_ward": "P - North",
+    "population_placement": {
+      "method": "worldpop",
+      "source": "WorldPop 2020 population density, 1 km, CC BY 4.0",
+      "cells_without_raster_value": 117,
+      "prabhags_using_even_spread_because_raster_is_empty": 0
+    },
     "near_m": 500,
     "low_freq_trips_per_hour": 10,
     "peak_hours": [
@@ -23,9 +35,9 @@
     "grid_m": 100,
     "city": {
       "residents": 12442373.0,
-      "underserved": 1350456.0794156524,
-      "no_stop": 1178655.4602241379,
-      "low_freq": 171800.61919151474
+      "underserved": 1013990.7177293198,
+      "no_stop": 852016.3793256455,
+      "low_freq": 161974.33840367442
     },
     "feed_note": "Scheduled timetable only: no live data, no passenger counts."
   }

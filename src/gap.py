@@ -11,7 +11,7 @@ COLORS = ("#EFE6D8", "#E3B88C", "#C9856B", "#9C5A55", "#6B3F46")           # sof
 
 def load_data() -> dict:
     d = {"sites": pd.read_parquet(PROC / "new_stop_sites.parquet"), "wards": pd.read_parquet(PROC / "ward_summary.parquet"),
-         "cells": pd.read_parquet(PROC / "study_cells.parquet"), "stops": pd.read_parquet(PROC / "stops.parquet"), "all_cells": pd.read_parquet(PROC / "cells.parquet"),
+         "stops": pd.read_parquet(PROC / "stops.parquet"), "all_cells": pd.read_parquet(PROC / "cells.parquet"),
          "meta": json.load(open(PROC / "data_quality.json"))}
     geo = json.load(open(PROC / "prabhags.geojson"))
     d["geo"] = geo
@@ -32,8 +32,8 @@ def base_map(center=None, zoom=12):
     return m
 
 
-def ward_view(d):
-    """Centre and zoom level that show the whole study ward (more reliable than fit_bounds inside Streamlit)."""
+def ward_view(d, ward):
+    """Centre and zoom level that show the whole ward (more reliable than fit_bounds inside Streamlit)."""
     lons, lats = [], []
 
     def walk(c):
@@ -43,7 +43,7 @@ def ward_view(d):
             for x in c:
                 walk(x)
     for f in d["geo"]["features"]:
-        if f["properties"]["admin_ward"] == STUDY_WARD:
+        if f["properties"]["admin_ward"] == ward:
             walk(f["geometry"]["coordinates"])
     span = max(max(lons) - min(lons), (max(lats) - min(lats)) * 1.6)
     zoom = 11 if span > 0.2 else 12 if span > 0.09 else 13
@@ -65,15 +65,15 @@ def colour_for(label, v, lo, hi):
     return ramp(v, lo, hi) if worse_when_high else ramp(v, hi, lo)
 
 
-def choropleth(m, d, label, ward_only=True):
+def choropleth(m, d, label, ward, ward_only=True):
     col, fmt, _, _ = MEASURES[label]
     df = d["pr"].set_index("prabhag")
-    shown = df[df.admin_ward == STUDY_WARD] if ward_only else df
+    shown = df[df.admin_ward == ward] if ward_only else df
     vmin, vmax = float(shown[col].min()), float(shown[col].max())
     feats = []
     for f in d["geo"]["features"]:
         p = f["properties"]
-        if ward_only and p["admin_ward"] != STUDY_WARD:
+        if ward_only and p["admin_ward"] != ward:
             continue
         q = dict(p, label=f"Prabhag {p['prabhag']} ({p['admin_ward']})", residents=f"{p['pop']:,.0f}", value=fmt.format(p[col]),
                  underserved=f"{p['underserved_pop']:,.0f} ({p['underserved_share']:.0%})", v=float(p[col]))
@@ -93,16 +93,17 @@ def stops_layer(m, d):
                    tooltip=folium.GeoJsonTooltip(fields=["name", "trips"], aliases=["Stop", "Peak trips/hour"])).add_to(m)
 
 
-def recommendations(d) -> list:
-    pr, sites, w = d["pr"], d["sites"], d["wards"]
-    s = pr[pr.admin_ward == STUDY_WARD]
-    ward = w[w.is_study_ward].iloc[0]
+def recommendations(d, ward_name) -> list:
+    pr, w = d["pr"], d["wards"]
+    sites = d["sites"][d["sites"].admin_ward == ward_name]
+    s = pr[pr.admin_ward == ward_name]
+    ward = w[w.admin_ward == ward_name].iloc[0]
     dense_pr = s[s.area_type == "dense residential"]; thin_pr = s[s.area_type != "dense residential"]
     top_no_stop = dense_pr.sort_values("no_stop_pop", ascending=False).head(3)
     top_low = s.sort_values("low_freq_pop", ascending=False).head(3)
     by_site = sites.groupby("prabhag").newly_covered.sum().sort_values(ascending=False).head(3)
     if sites.empty:
-        return [f"Every resident of the {ward_label()} already has a bus stop within {NEAR_M} m, so no new stop areas are suggested.",
+        return [f"Every resident of the {ward_label(ward_name)} already has a bus stop within {NEAR_M} m, so no new stop areas are suggested.",
                 (f"{ward.low_freq_pop:,.0f} residents have a stop nearby but fewer than {LOW_FREQ} scheduled trips per peak hour; more frequent service there would help most."
                  if ward.low_freq_pop > 0 else f"Service is also adequate: no resident has a stop nearby with fewer than {LOW_FREQ} scheduled trips per peak hour.")]
     dense = sites[sites.area_type == "dense residential"]; thin = sites[sites.area_type != "dense residential"]

@@ -7,7 +7,9 @@ PROC = ROOT / "data" / "processed"
 GTFS_ZIP = RAW / "mumbai_gtfs_compat.zip"
 WARDS_FILE = RAW / "boundaries" / "bmc_electoral_wards_2017.geojson"
 
-STUDY_WARD = "P - North"          # BMC administrative ward studied in detail (as named in the ward file)
+STUDY_WARD = "P - North"          # ward shown first in the app and used in the report (any ward can be chosen in the app)
+POP_METHOD = "worldpop"           # how residents are placed inside a prabhag: "worldpop" (realistic) or "even" (spread equally)
+WORLDPOP_FILE = RAW / "worldpop" / "worldpop_mumbai_2020_1km.tif"   # WorldPop population density, cropped to Greater Mumbai
 
 CRS_UTM = "EPSG:32643"            # metric map projection for Mumbai
 NEAR_M = 500                      # a stop within this straight-line distance counts as "near"
